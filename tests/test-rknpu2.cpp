@@ -328,6 +328,11 @@ int main(int argc, char ** argv) {
     run_case(env, "q4_0 K=64 N=32 M=64",  GGML_TYPE_Q4_0, 64, 32, 64, 1);
     run_case(env, "q8_0 K=64 N=32 M=64",  GGML_TYPE_Q8_0, 64, 32, 64, 1);
     run_case(env, "q4_K K=256 N=32 M=64", GGML_TYPE_Q4_K, 256, 32, 64, 1);
+    run_case(env, "q6_K K=512 N=48 M=64", GGML_TYPE_Q6_K, 512, 48, 64, 1);
+    run_case(env, "bf16 K=64 N=32 M=64",  GGML_TYPE_BF16, 64, 32, 64, 1);
+
+    // weights are transposed in blocks of 32 rows, the last block of a slice is partial
+    run_case(env, "q8_0 K=128 N=80 (partial transpose block)", GGML_TYPE_Q8_0, 128, 80, 64, 1);
 
     // 3D activations must flatten into a single matmul (vision / batched)
     run_case(env, "f16 3D src1 ne1=5 ne2=20 (M=100)", GGML_TYPE_F16, 64, 32, 5, 20);
@@ -362,6 +367,8 @@ int main(int argc, char ** argv) {
 
         run_case(env, "f16 K=12288 N=96 M=64 (all cores+split)", GGML_TYPE_F16, 12288, na * 6, 64, 1);
         run_case(env, "q4_0 N=16 (too small to split)",          GGML_TYPE_Q4_0, 64, na, 64, 1);
+        // slices converted in parallel, the last one is uneven and ends in a partial block
+        run_case(env, "q6_K N=7*na (uneven slices, parallel)",  GGML_TYPE_Q6_K, 256, na * 7, 64, 1);
     }
 
     printf("  -- runtime rejection --\n");

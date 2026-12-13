@@ -72,6 +72,59 @@ npu_hint() {
     fi
 }
 
+# RK3588 and RK3576 pair 4 fast cores (Cortex-A76 / A72) with 4 slow ones (A55 / A53).
+# llama.cpp uses all 8 by default, and then the fast cores keep waiting on the slow ones,
+# which makes writing the answer clearly slower. Sets cpu_args to use only the fastest
+# cores, or leaves it empty when the cores are all alike (RK3566, RK3568, RK3562) or when
+# the user picked threads or cores already.
+cpu_args=()
+pick_cpus() {
+    local a
+    for a in "$@"; do
+        case "$a" in
+            -t|--threads|-t=*|--threads=*|-C|--cpu-mask|-C=*|--cpu-mask=*) return 0 ;;
+        esac
+    done
+
+    # speed rank per online core, indexed by core number. First choice is the kernel's own
+    # rating, cpu_capacity. Clock speed is no substitute: the RK3576 A53s run almost as fast
+    # as its A72s, and RK3588 boards bin their two A76 clusters at different clocks.
+    local d i v best=0 low=0 n=0 mask=0
+    local -a val=()
+    for d in /sys/devices/system/cpu/cpu[0-9]*; do
+        [ "$(cat "$d/online" 2>/dev/null || echo 1)" = 1 ] || continue
+        v=$(cat "$d/cpu_capacity" 2>/dev/null || true)
+        [ -n "$v" ] || { val=(); break; }
+        val[${d##*/cpu}]=$v
+    done
+    # without it, rank the core types /proc/cpuinfo lists (it only lists online cores)
+    if [ ${#val[@]} -eq 0 ]; then
+        while read -r i v; do
+            case "$v" in
+                0xd03) val[i]=53 ;; # Cortex-A53
+                0xd05) val[i]=55 ;; # Cortex-A55
+                0xd08) val[i]=72 ;; # Cortex-A72
+                0xd0b) val[i]=76 ;; # Cortex-A76
+                *)     return 0 ;;  # a core we do not know, leave the choice to llama.cpp
+            esac
+        done < <(awk -F': *' '/^processor/ { p = $2 } /^CPU part/ { print p, $2 }' /proc/cpuinfo 2>/dev/null)
+    fi
+
+    for i in "${!val[@]}"; do
+        case "${val[i]}" in ''|*[!0-9]*) return 0 ;; esac
+        [ "${val[i]}" -gt "$best" ] && best=${val[i]}
+    done
+    for i in "${!val[@]}"; do
+        if [ "${val[i]}" -eq "$best" ]; then
+            n=$((n + 1)); mask=$((mask | (1 << i)))
+        else
+            low=1
+        fi
+    done
+    [ "$low" -eq 1 ] && [ "$n" -gt 0 ] && cpu_args=(-t "$n" -C "$(printf '0x%x' "$mask")")
+    return 0
+}
+
 run_tool() {
     local tool=$1
     shift
@@ -93,22 +146,26 @@ case "$cmd" in
         need_model "$@"
         model_args "$1"; shift
         npu_hint
+        pick_cpus "$@"
         # --no-repack: llama.cpp otherwise repacks Q4_0/Q4_K/Q8_0/... weights into a
         # CPU-only layout on RK3588, and then the NPU gets almost nothing to do
-        run_tool llama-cli "${m[@]}" --no-repack "$@"
+        run_tool llama-cli "${m[@]}" --no-repack "${cpu_args[@]}" "$@"
         ;;
     serve|server)
         need_model "$@"
         model_args "$1"; shift
         npu_hint
+        pick_cpus "$@"
         echo "llama-npu: open http://localhost:8080 in a browser once the model has loaded" >&2
-        run_tool llama-server "${m[@]}" --no-repack "$@"
+        run_tool llama-server "${m[@]}" --no-repack "${cpu_args[@]}" "$@"
         ;;
     bench)
         need_model "$@"
         model_args "$1"; shift
         npu_hint
         [ $# -eq 0 ] && set -- -p 512 -n 64
+        pick_cpus "$@"
+        [ ${#cpu_args[@]} -gt 0 ] && set -- "${cpu_args[@]}" "$@"
         # repack 0 lets the NPU take the prompt, repack 1 is the CPU-only best case. Added
         # unless asked otherwise: llama-bench repacks by default, which leaves the NPU idle
         # while the table still says RKNPU2

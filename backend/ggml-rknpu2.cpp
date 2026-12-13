@@ -22,6 +22,7 @@
 #include "rknn_api.h"
 #include "rknn_matmul_api.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -121,6 +122,33 @@ static int64_t ggml_rknpu2_env_i64(const char * name, int64_t def) {
     char *  end = nullptr;
     int64_t v   = strtoll(env, &end, 10);
     return (end != env && v > 0) ? v : def;
+}
+
+// Default cap for the NPU weight copy, in MB. Every context uses iommu_domain_id 0, which
+// the API header limits to 4 GB, so it never goes above 3 GB. The copy is fp16, about 3.5x
+// a 4-bit model file, and it comes on top of the model and the KV cache in the same RAM,
+// so boards with less memory get at most half of it (1.9 GB on a 4 GB board, not 3 GB).
+static int64_t ggml_rknpu2_default_mem_mb(void) {
+    const int64_t cap = 3072;
+
+    FILE * f = fopen("/proc/meminfo", "r");
+    if (f == nullptr) {
+        return cap;
+    }
+    long long total_kb = 0;
+    char      line[128];
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "MemTotal: %lld kB", &total_kb) == 1) {
+            break;
+        }
+    }
+    fclose(f);
+
+    if (total_kb <= 0) {
+        return cap;
+    }
+    const int64_t half_mb = (int64_t) (total_kb / 1024 / 2);
+    return std::max<int64_t>(256, std::min(cap, half_mb));
 }
 
 // one prepared rknn matmul context, fixed shape (m_tile, K, N)
@@ -438,10 +466,10 @@ static void ggml_rknpu2_probe(ggml_rknpu2_state & state) {
     state.soc         = ggml_rknpu2_detect_soc();
     state.m_min       = ggml_rknpu2_env_i64("GGML_RKNPU2_MIN_M", 128);
     state.m_max       = ggml_rknpu2_env_i64("GGML_RKNPU2_MAX_M", 512);
-    // every context uses iommu_domain_id 0, which the API header limits to 4GB. Stop below
-    // that, so a model too big for the NPU leaves its remaining tensors on the CPU backend
-    // instead of allocating until rknn_create_mem fails. More domains would raise the cap.
-    state.bytes_cap   = (size_t) ggml_rknpu2_env_i64("GGML_RKNPU2_MEM_MB", 3072) * 1024 * 1024;
+    // stop below the iommu domain limit and the board's RAM, so a model too big for the NPU
+    // leaves its remaining tensors on the CPU backend instead of allocating until
+    // rknn_create_mem fails or the board runs out of memory. More domains would raise it.
+    state.bytes_cap   = (size_t) ggml_rknpu2_env_i64("GGML_RKNPU2_MEM_MB", ggml_rknpu2_default_mem_mb()) * 1024 * 1024;
     state.f32_weights = getenv("GGML_RKNPU2_F32_WEIGHTS") != nullptr;
     state.n_cores     = (int) ggml_rknpu2_env_i64("GGML_RKNPU2_CORES", state.soc.n_cores);
 
@@ -493,10 +521,11 @@ static void ggml_rknpu2_probe(ggml_rknpu2_state & state) {
 
     state.workers.start((size_t) state.n_cores - 1);
 
-    GGML_LOG_INFO("%s: SoC %s, K align %d, N align %d, K max %d, cores %d (%s)\n", __func__,
+    GGML_LOG_INFO("%s: SoC %s, K align %d, N align %d, K max %d, cores %d (%s), weight memory cap %zu MB\n", __func__,
                   state.soc.name, (int) state.soc.k_align, (int) state.soc.n_align,
                   (int) state.soc.k_max, state.n_cores,
-                  state.n_cores == 1 ? "single" : state.pin_cores ? "pinned" : "parallel");
+                  state.n_cores == 1 ? "single" : state.pin_cores ? "pinned" : "parallel",
+                  state.bytes_cap / (1024 * 1024));
 
     state.availability = 1;
 }
@@ -602,6 +631,60 @@ static void ggml_rknpu2_free_weight(ggml_rknpu2_weight & w) {
     w.ctxs.clear();
 }
 
+// Build the B buffers of one column slice: dequantize rows [n0, n0+nc) of the weight to
+// fp16, transpose them to the (K, nc) normal layout and convert each K chunk to the native
+// layout. Pure CPU work on buffers no other slice touches, so slices run in parallel.
+static bool ggml_rknpu2_convert_slice(const ggml_tensor * src0, const ggml_rknpu2_slice & slice,
+                                      const std::vector<int64_t> & chunks,
+                                      const std::vector<ggml_rknpu2_kernel *> & kernels,
+                                      const std::vector<rknn_tensor_mem *> & B) {
+    const int64_t K  = src0->ne[0];
+    const int64_t nc = slice.nc;
+
+    // rows are transposed in blocks: a block of fp16 rows stays in L1 while it is written
+    // out, and every write is one contiguous run instead of a stride of nc elements
+    const int64_t blk = 32;
+
+    std::vector<float>       rowf(src0->type == GGML_TYPE_F16 ? 0 : (size_t) K);
+    std::vector<ggml_fp16_t> rows((size_t) blk * K);
+    std::vector<ggml_fp16_t> norm((size_t) K * nc);
+
+    for (int64_t j0 = 0; j0 < nc; j0 += blk) {
+        const int64_t nj = std::min(blk, nc - j0);
+        for (int64_t j = 0; j < nj; j++) {
+            const char *  p   = (const char *) src0->data + (slice.n0 + j0 + j) * src0->nb[1];
+            ggml_fp16_t * dst = rows.data() + (size_t) j * K;
+            if (src0->type == GGML_TYPE_F16) {
+                memcpy(dst, p, (size_t) K * sizeof(ggml_fp16_t));
+            } else {
+                ggml_rknpu2_row_to_float(src0, slice.n0 + j0 + j, rowf.data(), K);
+                ggml_fp32_to_fp16_row(rowf.data(), dst, K);
+            }
+        }
+        for (int64_t k = 0; k < K; k++) {
+            ggml_fp16_t * out = norm.data() + (size_t) k * nc + j0;
+            for (int64_t j = 0; j < nj; j++) {
+                out[j] = rows[(size_t) j * K + k];
+            }
+        }
+    }
+
+    // each K chunk is a row range of the normal layout
+    int64_t k0 = 0;
+    for (size_t c = 0; c < chunks.size(); c++) {
+        const int64_t        Kc     = chunks[c];
+        ggml_rknpu2_kernel * kernel = kernels[c];
+
+        if (rknn_B_normal_layout_to_native_layout(norm.data() + (size_t) k0 * nc, B[c]->virt_addr, (int) Kc, (int) nc, &kernel->info) != RKNN_SUCC ||
+            rknn_mem_sync(kernel->ctx, B[c], RKNN_MEMORY_SYNC_TO_DEVICE) != RKNN_SUCC) {
+            GGML_LOG_WARN("%s: weight conversion failed for K=%lld N=%lld\n", __func__, (long long) Kc, (long long) nc);
+            return false;
+        }
+        k0 += Kc;
+    }
+    return true;
+}
+
 // NPU bytes one weight takes, summed over its column slices and K chunks
 static size_t ggml_rknpu2_weight_bytes(const std::vector<std::vector<ggml_rknpu2_kernel *>> & kernels) {
     size_t n = 0;
@@ -659,47 +742,32 @@ static ggml_rknpu2_weight * ggml_rknpu2_get_weight(ggml_rknpu2_state & state, co
     w.B.resize(slices.size());
     w.ctxs.resize(slices.size());
 
-    std::vector<float>       row(K);
-    std::vector<ggml_fp16_t> norm;
-
+    // allocate every buffer up front on this thread, so the parallel part below only
+    // converts, and an allocation failure leaves nothing half built
     for (size_t s = 0; s < slices.size(); s++) {
-        const int64_t n0 = slices[s].n0;
-        const int64_t nc = slices[s].nc;
-
-        // B normal layout is (K, nc), src0 rows are the output channels of this slice. Each
-        // K chunk is a row range of it, so the slice is dequantized once for all chunks.
-        norm.resize((size_t) K * nc);
-        for (int64_t j = 0; j < nc; j++) {
-            ggml_rknpu2_row_to_float(src0, n0 + j, row.data(), K);
-            for (int64_t k = 0; k < K; k++) {
-                norm[(size_t) k * nc + j] = ggml_fp32_to_fp16(row[k]);
-            }
-        }
-
-        int64_t k0 = 0;
-        for (size_t c = 0; c < chunks.size(); c++) {
-            const int64_t Kc = chunks[c];
-            ggml_rknpu2_kernel * kernel = kernels[s][c];
-
+        for (ggml_rknpu2_kernel * kernel : kernels[s]) {
             rknn_tensor_mem * B = rknn_create_mem(kernel->ctx, kernel->io_attr.B.size);
             if (B == nullptr) {
                 GGML_LOG_WARN("%s: out of NPU memory for a %lld x %lld weight\n", __func__, (long long) K, (long long) N);
                 ggml_rknpu2_free_weight(w);
                 return nullptr;
             }
-
-            if (rknn_B_normal_layout_to_native_layout(norm.data() + (size_t) k0 * nc, B->virt_addr, (int) Kc, (int) nc, &kernel->info) != RKNN_SUCC ||
-                rknn_mem_sync(kernel->ctx, B, RKNN_MEMORY_SYNC_TO_DEVICE) != RKNN_SUCC) {
-                GGML_LOG_WARN("%s: weight conversion failed for K=%lld N=%lld\n", __func__, (long long) Kc, (long long) nc);
-                rknn_destroy_mem(kernel->ctx, B);
-                ggml_rknpu2_free_weight(w);
-                return nullptr;
-            }
-
             w.B[s].push_back(B);
             w.ctxs[s].push_back(kernel->ctx);
             w.bytes += kernel->io_attr.B.size;
-            k0 += Kc;
+        }
+    }
+
+    // the one-time conversion is the slow part of the first prompt, so every column slice is
+    // converted on its own thread: slice 0 here, the rest on the NPU core workers
+    std::vector<char> ok(slices.size(), 0);
+    state.workers.run(slices.size() - 1, [&](size_t s) {
+        ok[s] = ggml_rknpu2_convert_slice(src0, slices[s], chunks, kernels[s], w.B[s]) ? 1 : 0;
+    });
+    for (char o : ok) {
+        if (!o) {
+            ggml_rknpu2_free_weight(w);
+            return nullptr;
         }
     }
 
@@ -1050,6 +1118,7 @@ static void ggml_backend_rknpu2_device_get_props(ggml_backend_dev_t dev, struct 
         /* .buffer_from_host_ptr  = */ true,
         /* .events                = */ false,
         /* .mmap_support          = */ true,
+        /* .fast_async_host_input = */ false,
     };
 }
 

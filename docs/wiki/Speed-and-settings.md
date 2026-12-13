@@ -29,6 +29,14 @@ turns that off. The trade-off: repacking makes answer-writing a little faster on
 only ever ask short questions, compare both with `llama-npu bench`, and if repacking wins, use
 plain llama.cpp: `llama-npu run llama-cli -m MODEL`.
 
+## Fast and slow CPU cores
+
+The RK3588 has four fast Cortex-A76 cores and four slow Cortex-A55 cores. The RK3576 has four
+Cortex-A72 and four Cortex-A53. llama.cpp would use all eight, and then the fast cores spend
+their time waiting for the slow ones. So `llama-npu chat`, `serve` and `bench` use only the
+fast cores, which makes writing the answer noticeably quicker. To choose yourself, pass `-t`
+(how many threads) or `-C` (which cores, as a hex mask, e.g. `-C 0xf0` for cores 4 to 7).
+
 ## Settings
 
 Put them before the command, for example `GGML_RKNPU2_CORES=1 llama-npu chat MODEL`. To keep a
@@ -36,7 +44,7 @@ setting, add a line like `export GGML_RKNPU2_MEM_MB=2048` to `~/.bashrc`.
 
 | Setting | Default | What it changes |
 |---|---|---|
-| `GGML_RKNPU2_MEM_MB` | `3072` | Most memory for the NPU copy of the weights, in MB (about 4000 at most) |
+| `GGML_RKNPU2_MEM_MB` | half the RAM, at most `3072` | Most memory for the NPU copy of the weights, in MB (about 4000 at most) |
 | `GGML_RKNPU2_CORES` | all | NPU cores used (3 on RK3588, 2 on RK3576) |
 | `GGML_RKNPU2_MIN_M` | `128` | Shortest prompt chunk sent to the NPU, in tokens |
 | `GGML_RKNPU2_MAX_M` | `512` | Longest chunk the NPU takes at once |
