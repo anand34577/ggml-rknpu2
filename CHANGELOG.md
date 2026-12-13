@@ -5,25 +5,30 @@ All notable changes to ggml-rknpu2. The format follows
 
 ## [Unreleased]
 
-### Changed
-- **Built on llama.cpp b13235** (`6790357`, December 2026), up from `d89651a`. Newer model
-  architectures load now, among them LiquidAI LFM3 and models built on it. The backend patch is
-  rebased onto it.
-- **Rockchip runtime 2.5.0**, up from 2.3.2. The matmul API is unchanged.
-- **`llama-npu` uses only the fast CPU cores** on RK3588 (Cortex-A76) and RK3576 (Cortex-A72).
-  llama.cpp used all eight cores, and the slow ones held back answer generation. Cores are
-  picked from the kernel's `cpu_capacity`, or from the core types in `/proc/cpuinfo`. Passing
-  `-t` or `-C` turns this off.
-- **The NPU memory cap follows the board's RAM**: half of it, at most 3 GB as before. A 4 GB
-  board used to allow a 3 GB NPU copy next to the model and could run out of memory.
-- **Faster first prompt**: the one-time conversion of the weights to the NPU layout runs on one
-  thread per NPU core in parallel (3 on RK3588, 2 on RK3576) instead of one, and transposes in
-  cache-friendly blocks.
-- README no longer promises byte-identical answers on every model: the NPU rounds in 16-bit, so
-  a long answer from a bigger model can differ where two words were almost equally likely.
+## [0.2.0] - 2026-12-13
 
-### Fixed
-- Set the `fast_async_host_input` device capability that newer llama.cpp added.
+Newer models, quicker answers on RK3588 and RK3576, and safer memory use on 4 GB boards.
+
+### Added
+- **Newer models work.** Built on a December 2026 llama.cpp (release b13235), so recent model
+  families load now, for example LiquidAI LFM3 and models based on it. Qwen3, Gemma 3, LFM2,
+  SmolLM3 and GLM-4 keep working.
+
+### Changed
+- **Answers are written faster on RK3588 and RK3576.** These chips have four fast and four slow
+  CPU cores. llama.cpp used all eight, so the fast ones kept waiting for the slow ones.
+  `llama-npu chat`, `serve` and `bench` now use only the four fast cores. Add `-t` or `-C` to
+  choose the cores yourself.
+- **No more running out of memory on 4 GB boards.** The NPU keeps its own 16-bit copy of the
+  model. It used to be allowed 3 GB on any board; now it gets at most half the board's RAM
+  (still 3 GB on 8 GB boards and up). What doesn't fit simply runs on the CPU.
+- **The first question after loading a model is answered sooner.** Preparing the weights for
+  the NPU now runs on all NPU cores at once instead of one.
+- **Rockchip NPU runtime 2.5.0** (was 2.3.2). The installer downloads it from Rockchip, as
+  before.
+- The README now says plainly that answers match the CPU up to rounding: the NPU calculates in
+  16-bit, so with bigger models a long answer can sometimes choose a different word where two
+  were almost equally likely.
 
 ## [0.1.0] - 2026-10-24
 
@@ -48,5 +53,6 @@ First public release.
 - Settings through environment variables: NPU memory cap, cores, batch sizes, chip override.
 - Built on llama.cpp `d89651a` and Rockchip runtime 2.3.2.
 
-[Unreleased]: https://github.com/anand34577/ggml-rknpu2/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/anand34577/ggml-rknpu2/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/anand34577/ggml-rknpu2/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/anand34577/ggml-rknpu2/releases/tag/v0.1.0
