@@ -33,7 +33,7 @@ mentioning `rknpu` or `rknn`, and open an issue with that output.
 
 ## NPU runtime: version 1.x is old
 
-Run `llama-npu update`. It downloads runtime 2.3.2 next to the program.
+Run `llama-npu update`. It downloads runtime 2.5.0 next to the program.
 
 ## The model download fails
 

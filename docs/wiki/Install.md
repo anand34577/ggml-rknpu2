@@ -44,7 +44,7 @@ The installer ends with a check like this:
 Chip                   OK    rk3588  (Radxa ROCK 5B)
 NPU driver             OK    /dev/dri/renderD129
 NPU access             OK    allowed for radxa
-NPU runtime            OK    /home/radxa/.local/share/ggml-rknpu2/bin/librknnrt.so  (version 2.3.2)
+NPU runtime            OK    /home/radxa/.local/share/ggml-rknpu2/bin/librknnrt.so  (version 2.5.0)
 llama.cpp              OK    can use RKNPU2: Rockchip NPU (rk3588)
 ```
 

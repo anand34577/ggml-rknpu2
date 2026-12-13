@@ -20,8 +20,9 @@ backend unpacks the weights once, when the model loads, and keeps that copy for 
 copy is about **3.5 times** the size of a 4-bit file, or **2 times** an 8-bit one.
 
 So a model needs roughly *file size + NPU copy + about 0.5 GB*. The NPU copy is capped at
-**3 GB**, because the NPU can't address more than 4 GB. Whatever doesn't fit stays on the CPU,
-so big models still run; only part of them gets the NPU.
+**half the board's RAM, and never more than 3 GB**, because the NPU can't address more than
+4 GB. Whatever doesn't fit stays on the CPU, so big models still run; only part of them gets
+the NPU.
 
 | Model | File | NPU copy | Total, roughly |
 |---|---|---|---|
@@ -29,8 +30,12 @@ so big models still run; only part of them gets the NPU.
 | Qwen2.5 1.5B Q4_K_M | 1.1 GB | 3 GB (capped) | 4.6 GB |
 | Qwen3 4B Q4_K_M | 2.5 GB | 3 GB (capped) | 6 GB |
 
-On a 4 GB board, stay with the 0.5B model, or lower the cap:
-`GGML_RKNPU2_MEM_MB=1024 llama-npu chat MODEL`.
+On a 4 GB board the cap is about 1.9 GB on its own, so larger models still load, with part of
+them on the CPU. The 0.5B model is still the fastest choice there. To leave even more memory
+free, lower the cap: `GGML_RKNPU2_MEM_MB=1024 llama-npu chat MODEL`.
+
+Mixture of experts models (Qwen3-30B-A3B, LFM2-8B-A1B and the like) run, but only their
+attention and shared layers use the NPU. Their expert layers always run on the CPU.
 
 ## Where models are kept
 

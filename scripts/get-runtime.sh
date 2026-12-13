@@ -3,7 +3,7 @@
 # rknn-toolkit2 repository. This project does not redistribute these files: they are
 # Rockchip's, under Rockchip's licence, and are fetched straight from their GitHub.
 #
-# usage: scripts/get-runtime.sh [--version 2.3.2] [--headers-only] DIR
+# usage: scripts/get-runtime.sh [--version 2.5.0] [--headers-only] DIR
 #
 # Result:
 #   DIR/lib/librknnrt.so

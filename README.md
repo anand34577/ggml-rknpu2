@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Run llama.cpp on your Rockchip board and let the NPU do the heavy lifting.</b><br>
-  One install command, models straight from Hugging Face, the same answers as the CPU.
+  One install command, models straight from Hugging Face, the same answers as the CPU up to rounding.
 </p>
 
 <p align="center">
@@ -26,8 +26,11 @@ ggml-rknpu2 is a llama.cpp backend that hands those multiplications to the NPU. 
   big batches, and those batches go to the NPU.
 - **Writing the answer** happens one word at a time. That part stays on the CPU, which is better
   at it.
-- **Answers do not change.** Anything the NPU cannot take, or fails at, quietly runs on the CPU
-  instead. The tests check that the NPU path and the CPU give the same text.
+- **Answers stay the same.** Anything the NPU cannot take, or fails at, quietly runs on the CPU
+  instead. The tests check that the NPU path and the CPU give the same text. The NPU rounds
+  numbers a little differently from the CPU (16-bit), so on bigger models a long answer can now
+  and then pick a different word where two were almost equally likely, as any change of
+  hardware can.
 
 It comes with `llama-npu`, a small command that sets llama.cpp up the right way for the NPU, so
 you don't have to learn its flags first.
@@ -109,9 +112,14 @@ All commands:
 `MODEL` is a `.gguf` file on the board or a Hugging Face name. Anything after the model goes
 straight to llama.cpp, so every llama.cpp option still works.
 
+On the RK3588 and RK3576, `chat`, `serve` and `bench` run llama.cpp on the four fast CPU cores
+only (Cortex-A76 or A72). Mixing in the four slow cores makes writing the answer slower, not
+faster. Pass `-t` or `-C` yourself to choose differently.
+
 ## Which model?
 
-Any GGUF model works. These are good first picks (all Apache 2.0):
+Any GGUF model that llama.cpp supports works, including recent architectures like Qwen3, Gemma 3,
+LFM2 and LFM3, SmolLM3 and GLM-4. These are good first picks (all Apache 2.0):
 
 | Model | Download | Board RAM |
 |---|---|---|
@@ -121,8 +129,10 @@ Any GGUF model works. These are good first picks (all Apache 2.0):
 | `Qwen/Qwen3-4B-GGUF:Q4_K_M` | 2.5 GB | 8 GB and up |
 
 Why the RAM matters: the NPU works in 16-bit numbers, so it keeps its own unpacked copy of the
-model's weights. That copy is about 3.5 times the size of a 4-bit model file. It's capped at 3 GB
-by default, and whatever doesn't fit stays on the CPU. See
+model's weights. That copy is about 3.5 times the size of a 4-bit model file. By default it may use
+half the board's RAM, and never more than 3 GB. Whatever doesn't fit stays on the CPU. Mixture of
+experts models (Qwen3-30B-A3B and the like) work too, but their expert layers always run on the
+CPU. See
 [Models and memory](https://github.com/anand34577/ggml-rknpu2/wiki/Models-and-memory).
 
 ## How fast is it?
@@ -144,7 +154,7 @@ The defaults suit most people. These environment variables change them:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GGML_RKNPU2_MEM_MB` | `3072` | Most memory the NPU copy of the weights may use, in MB. The NPU can address 4 GB at most. |
+| `GGML_RKNPU2_MEM_MB` | half the RAM, at most `3072` | Most memory the NPU copy of the weights may use, in MB. The NPU can address 4 GB at most. |
 | `GGML_RKNPU2_CORES` | all (3 on RK3588, 2 on RK3576) | NPU cores to use |
 | `GGML_RKNPU2_MIN_M` | `128` | Smallest batch of tokens sent to the NPU |
 | `GGML_RKNPU2_MAX_M` | `512` | Largest batch the NPU takes at once, bigger ones are split |

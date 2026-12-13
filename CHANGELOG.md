@@ -5,6 +5,31 @@ All notable changes to ggml-rknpu2. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+Newer models, quicker answers on RK3588 and RK3576, and safer memory use on 4 GB boards.
+
+### Added
+- **Newer models work.** Built on a December 2026 llama.cpp (release b13235), so recent model
+  families load now, for example LiquidAI LFM3 and models based on it. Qwen3, Gemma 3, LFM2,
+  SmolLM3 and GLM-4 keep working.
+
+### Changed
+- **Answers are written faster on RK3588 and RK3576.** These chips have four fast and four slow
+  CPU cores. llama.cpp used all eight, so the fast ones kept waiting for the slow ones.
+  `llama-npu chat`, `serve` and `bench` now use only the four fast cores. Add `-t` or `-C` to
+  choose the cores yourself.
+- **No more running out of memory on 4 GB boards.** The NPU keeps its own 16-bit copy of the
+  model. It used to be allowed 3 GB on any board; now it gets at most half the board's RAM
+  (still 3 GB on 8 GB boards and up). What doesn't fit simply runs on the CPU.
+- **The first question after loading a model is answered sooner.** Preparing the weights for
+  the NPU now runs on all NPU cores at once instead of one.
+- **Rockchip NPU runtime 2.5.0** (was 2.3.2). The installer downloads it from Rockchip, as
+  before.
+- The README now says plainly that answers match the CPU up to rounding: the NPU calculates in
+  16-bit, so with bigger models a long answer can sometimes choose a different word where two
+  were almost equally likely.
+
 ## [0.1.0] - 2026-10-24
 
 First public release.
@@ -28,5 +53,6 @@ First public release.
 - Settings through environment variables: NPU memory cap, cores, batch sizes, chip override.
 - Built on llama.cpp `d89651a` and Rockchip runtime 2.3.2.
 
-[Unreleased]: https://github.com/anand34577/ggml-rknpu2/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/anand34577/ggml-rknpu2/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/anand34577/ggml-rknpu2/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/anand34577/ggml-rknpu2/releases/tag/v0.1.0
