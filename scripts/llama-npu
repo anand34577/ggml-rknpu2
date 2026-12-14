@@ -166,14 +166,21 @@ case "$cmd" in
         [ $# -eq 0 ] && set -- -p 512 -n 64
         pick_cpus "$@"
         [ ${#cpu_args[@]} -gt 0 ] && set -- "${cpu_args[@]}" "$@"
-        # repack 0 lets the NPU take the prompt, repack 1 is the CPU-only best case. Added
-        # unless asked otherwise: llama-bench repacks by default, which leaves the NPU idle
-        # while the table still says RKNPU2
-        case " $* " in
-            *" --repack "*) ;;
-            *) set -- --repack 0,1 "$@" ;;
-        esac
-        run_tool llama-bench "${m[@]}" "$@"
+        [ -x "$bin/llama-bench" ] || die "llama-bench is not part of this install ($bin)"
+        # Two runs, so the numbers really compare the NPU with the CPU alone. Repacking is
+        # off for the NPU run (repacked weights stay on the CPU) and left at llama.cpp's
+        # default for the CPU run, its fastest setting. Switching repacking alone is no CPU
+        # baseline: many chips and quant types are never repacked, and the NPU keeps them.
+        npu_extra=()
+        case " $* " in *" --repack "*) ;; *) npu_extra=(--repack 0) ;; esac
+        echo "== With the NPU (prompt on the NPU, writing the answer on the CPU) =="
+        "$bin/llama-bench" "${m[@]}" "${npu_extra[@]}" "$@" || die "llama-bench failed"
+        echo
+        echo "== CPU only (NPU turned off) =="
+        GGML_RKNPU2_DISABLE=1 "$bin/llama-bench" "${m[@]}" "$@" || die "llama-bench failed"
+        echo
+        echo "Compare the pp rows: that is the prompt, the part the NPU speeds up."
+        echo "The tg rows (writing the answer) run on the CPU both times and should match."
         ;;
     check)
         exec sh "$root/check.sh"

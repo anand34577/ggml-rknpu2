@@ -143,8 +143,9 @@ It depends on the chip, the model and the prompt length, so measure it on your b
 llama-npu bench Qwen/Qwen2.5-1.5B-Instruct-GGUF:Q4_K_M
 ```
 
-Rows with `rpk 0` use the NPU, rows with `rpk 1` are the CPU alone. `pp512` (reading a 512-token
-prompt) is the number the NPU changes. `tg64` (writing) runs on the CPU in both. Please share your
+You get two tables: one with the NPU, then one with the NPU turned off. `pp512` (reading a
+512-token prompt) is the number the NPU changes. `tg64` (writing) runs on the CPU in both.
+With `-v`, chat and serve also log `the NPU is working` once the NPU takes its first prompt. Please share your
 results in [Discussions](https://github.com/anand34577/ggml-rknpu2/discussions). Real numbers
 from real boards help everyone.
 
@@ -156,6 +157,7 @@ The defaults suit most people. These environment variables change them:
 |---|---|---|
 | `GGML_RKNPU2_MEM_MB` | half the RAM, at most `3072` | Most memory the NPU copy of the weights may use, in MB. The NPU can address 4 GB at most. |
 | `GGML_RKNPU2_CORES` | all (3 on RK3588, 2 on RK3576) | NPU cores to use |
+| `GGML_RKNPU2_DISABLE` | unset | Set to `1` to turn the NPU off and run everything on the CPU |
 | `GGML_RKNPU2_MIN_M` | `128` | Smallest batch of tokens sent to the NPU |
 | `GGML_RKNPU2_MAX_M` | `512` | Largest batch the NPU takes at once, bigger ones are split |
 | `GGML_RKNPU2_SOC` | detected | Force the chip, e.g. `rk3576` |

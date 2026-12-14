@@ -6,9 +6,8 @@
 llama-npu bench Qwen/Qwen2.5-1.5B-Instruct-GGUF:Q4_K_M
 ```
 
-You get a table. The columns that matter:
+You get two tables: first with the NPU, then the CPU alone (NPU turned off). Compare:
 
-- `rpk 0` rows use the NPU, `rpk 1` rows are the CPU alone at its best.
 - `pp512`: reading a 512-token prompt, in tokens per second. **This is what the NPU speeds up.**
 - `tg64`: writing 64 tokens. The CPU does this either way, so expect similar numbers.
 
@@ -46,6 +45,7 @@ setting, add a line like `export GGML_RKNPU2_MEM_MB=2048` to `~/.bashrc`.
 |---|---|---|
 | `GGML_RKNPU2_MEM_MB` | half the RAM, at most `3072` | Most memory for the NPU copy of the weights, in MB (about 4000 at most) |
 | `GGML_RKNPU2_CORES` | all | NPU cores used (3 on RK3588, 2 on RK3576) |
+| `GGML_RKNPU2_DISABLE` | unset | `1` turns the NPU off, everything runs on the CPU |
 | `GGML_RKNPU2_MIN_M` | `128` | Shortest prompt chunk sent to the NPU, in tokens |
 | `GGML_RKNPU2_MAX_M` | `512` | Longest chunk the NPU takes at once |
 | `GGML_RKNPU2_SOC` | detected | Force the chip, e.g. `rk3576` |

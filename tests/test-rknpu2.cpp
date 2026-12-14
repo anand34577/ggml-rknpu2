@@ -454,6 +454,19 @@ int main(int argc, char ** argv) {
         ggml_backend_t b = ggml_backend_rknpu2_init();
         ggml_backend_free(b); // the last free resets the probe
     }
+    // GGML_RKNPU2_DISABLE hides the NPU, so a benchmark can measure the CPU alone
+    set_env("GGML_RKNPU2_DISABLE", "1");
+    expect("NPU not listed when turned off", ggml_backend_reg_dev_count(ggml_backend_rknpu2_reg()) == 0);
+    set_env("GGML_RKNPU2_DISABLE", "0");
+    {
+        ggml_backend_t b = ggml_backend_rknpu2_init();
+        ggml_backend_free(b); // resets the probe again
+    }
+    expect("NPU listed again with GGML_RKNPU2_DISABLE=0", ggml_backend_reg_dev_count(ggml_backend_rknpu2_reg()) == 1);
+    {
+        ggml_backend_t b = ggml_backend_rknpu2_init();
+        ggml_backend_free(b);
+    }
     set_env("STUB_NO_NPU", "1");
     expect("NPU not listed without driver", ggml_backend_reg_dev_count(ggml_backend_rknpu2_reg()) == 0);
     set_env("STUB_NO_NPU", "0");

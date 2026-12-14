@@ -5,6 +5,21 @@ All notable changes to ggml-rknpu2. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-14
+
+Makes it easy to see that the NPU is doing the work.
+
+### Fixed
+- **`llama-npu bench` compares the NPU with the CPU alone again.** Its second row used to switch
+  only llama.cpp's weight repacking. Many chips and quant types are never repacked (Q6_K on
+  RK3576, for example), so the NPU took the work in both rows and they showed the same speed.
+  The benchmark now runs twice: once with the NPU, then with the NPU turned off.
+
+### Added
+- `the NPU is working` is printed once when the NPU takes its first prompt batch (in llama.cpp's
+  log, shown with `-v`).
+- `GGML_RKNPU2_DISABLE=1` turns the NPU off, to compare with the CPU or rule it out.
+
 ## [0.2.0] - 2026-12-13
 
 Newer models, quicker answers on RK3588 and RK3576, and safer memory use on 4 GB boards.
@@ -53,6 +68,7 @@ First public release.
 - Settings through environment variables: NPU memory cap, cores, batch sizes, chip override.
 - Built on llama.cpp `d89651a` and Rockchip runtime 2.3.2.
 
-[Unreleased]: https://github.com/anand34577/ggml-rknpu2/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/anand34577/ggml-rknpu2/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/anand34577/ggml-rknpu2/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/anand34577/ggml-rknpu2/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/anand34577/ggml-rknpu2/releases/tag/v0.1.0
