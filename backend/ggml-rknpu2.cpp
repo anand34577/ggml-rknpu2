@@ -311,6 +311,7 @@ struct ggml_rknpu2_state {
     int availability = -1; // -1 unknown, 0 no NPU, 1 ok
     bool warned_fallback = false;
     bool warned_f32      = false;
+    bool announced       = false; // said once that the NPU is doing work
 };
 
 static ggml_rknpu2_state & ggml_rknpu2_get_state(void) {
@@ -460,6 +461,14 @@ static bool ggml_rknpu2_core_works(const ggml_rknpu2_soc & soc, rknn_core_mask m
 
 static void ggml_rknpu2_probe(ggml_rknpu2_state & state) {
     if (state.availability != -1) {
+        return;
+    }
+
+    // a plain way to compare against the CPU alone, or to rule the NPU out when debugging
+    const char * off = getenv("GGML_RKNPU2_DISABLE");
+    if (off != nullptr && *off != '\0' && strcmp(off, "0") != 0) {
+        GGML_LOG_INFO("%s: NPU turned off by GGML_RKNPU2_DISABLE, everything runs on the CPU\n", __func__);
+        state.availability = 0;
         return;
     }
 
@@ -880,7 +889,8 @@ static bool ggml_rknpu2_run_slice(const ggml_rknpu2_slice & slice, const std::ve
     return true;
 }
 
-static void ggml_rknpu2_mul_mat(ggml_tensor * dst) {
+// true when the NPU did the work, false when it fell back to the CPU loop
+static bool ggml_rknpu2_mul_mat(ggml_tensor * dst) {
     const ggml_tensor * src0 = dst->src[0];
     const ggml_tensor * src1 = dst->src[1];
 
@@ -933,7 +943,7 @@ static void ggml_rknpu2_mul_mat(ggml_tensor * dst) {
             state.warned_fallback = true;
         }
         ggml_rknpu2_mul_mat_cpu(src0, src1, dst, M);
-        return;
+        return false;
     }
 
     // chunks can land on kernels built at different times, so step by the smallest tile
@@ -957,9 +967,10 @@ static void ggml_rknpu2_mul_mat(ggml_tensor * dst) {
         if (!d) {
             GGML_LOG_WARN("%s: NPU matmul failed, using the slow CPU path\n", __func__);
             ggml_rknpu2_mul_mat_cpu(src0, src1, dst, M);
-            return;
+            return false;
         }
     }
+    return true;
 }
 
 // backend interface
@@ -989,6 +1000,7 @@ static void ggml_backend_rknpu2_free(ggml_backend_t backend) {
             state.rejected_weights.clear();
             state.reserved.clear();
             state.workers.shutdown();
+            state.announced      = false;
             state.availability   = -1;
             state.bytes_used     = 0;
             state.bytes_reserved = 0;
@@ -998,6 +1010,8 @@ static void ggml_backend_rknpu2_free(ggml_backend_t backend) {
 }
 
 static enum ggml_status ggml_backend_rknpu2_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
+    bool used_npu = false;
+
     for (int i = 0; i < cgraph->n_nodes; i++) {
         struct ggml_tensor * node = cgraph->nodes[i];
 
@@ -1007,7 +1021,7 @@ static enum ggml_status ggml_backend_rknpu2_graph_compute(ggml_backend_t backend
 
         switch (node->op) {
             case GGML_OP_MUL_MAT:
-                ggml_rknpu2_mul_mat(node);
+                used_npu = ggml_rknpu2_mul_mat(node) || used_npu;
                 break;
 
             case GGML_OP_NONE:
@@ -1019,6 +1033,16 @@ static enum ggml_status ggml_backend_rknpu2_graph_compute(ggml_backend_t backend
 
             default:
                 GGML_ABORT("%s: unsupported op %s\n", __func__, ggml_op_desc(node));
+        }
+    }
+
+    // say once that the NPU really runs, so nobody has to guess from the speed
+    if (used_npu) {
+        ggml_rknpu2_state & state = ggml_rknpu2_get_state();
+        std::lock_guard<std::mutex> lock(state.mutex);
+        if (!state.announced) {
+            state.announced = true;
+            GGML_LOG_INFO("ggml_rknpu2: the NPU is working, it has taken its first prompt batch\n");
         }
     }
 
